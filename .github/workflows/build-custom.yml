@@ -1,0 +1,181 @@
+name: Throne custom build (batch import + AI routing)
+
+# Builds Throne e554f468 with throne-batch-ai.patch applied:
+#   1. Paste several WireGuard confs / masque:// links at once to import every node
+#   2. MASQUE profiles export/import as masque:// share links
+#   3. An "AI" button in the route editor's quick lists adds the ChatGPT/Gemini/Claude rule sets
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version tag of the build"
+        required: true
+        default: "1.4.6-batchai"
+
+env:
+  # The commit the patch was generated against (throneproj/Throne, 2026-12-02).
+  THRONE_REF: "e554f4684bc112ea811cc4814a90890614b6333f"
+  GO_VERSION: "1.27.4"
+  PROTOC_VERSION: "36.2"
+  QT_BUILD_REV: "1"
+
+jobs:
+  build-go:
+    name: Build the Go core (windows-amd64)
+    permissions:
+      contents: read
+    runs-on: ubuntu-22.04
+    env:
+      DEST: ${{ github.workspace }}/deployment/windows-amd64
+    steps:
+      - name: Checking out the sources
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: throneproj/Throne
+          ref: ${{ env.THRONE_REF }}
+          path: throne-src
+      - name: Install Golang
+        uses: actions/setup-go@v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: |
+            throne-src/core/go.sum
+      - name: Install Protoc
+        run: |
+          set -euo pipefail
+          curl -fLso "$RUNNER_TEMP/protoc.zip" "https://github.com/protocolbuffers/protobuf/releases/download/v$PROTOC_VERSION/protoc-$PROTOC_VERSION-linux-x86_64.zip"
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          echo "$RUNNER_TEMP/protoc/bin" >> "$GITHUB_PATH"
+      - name: Installing protoc-gen-go
+        run: |
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+      - name: Build golang parts
+        shell: bash
+        working-directory: throne-src
+        env:
+          GOOS: windows
+          GOARCH: amd64
+        run: ./script/build_go.sh
+      - name: Tar files
+        run: tar czf artifacts.tgz ./deployment
+      - name: Uploading Artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ThroneCustom-${{ github.sha }}-Common-windows-amd64
+          path: artifacts.tgz
+          compression-level: 0
+
+  build-cpp:
+    name: Build the Throne UI (windows x64)
+    permissions:
+      contents: read
+    needs:
+      - build-go
+    runs-on: windows-2022
+    env:
+      INPUT_VERSION: ${{ github.event.inputs.tag }}
+      TAG: ${{ github.event.inputs.tag }}
+      DEST_SUFFIX: windows-amd64
+      ARCH: x64
+    steps:
+      - name: Checking out the fork (for throne-batch-ai.patch)
+        uses: actions/checkout@v7.0.1
+        with:
+          path: fork
+      - name: Checking out the sources
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: throneproj/Throne
+          ref: ${{ env.THRONE_REF }}
+          path: throne-src
+          persist-credentials: false
+      - name: Applying the custom patch
+        shell: bash
+        run: git -C throne-src apply --check -v "$GITHUB_WORKSPACE/fork/throne-batch-ai.patch" && git -C throne-src apply "$GITHUB_WORKSPACE/fork/throne-batch-ai.patch"
+      - name: Checking the engine/UI boundary
+        shell: bash
+        run: cmake -DROOT="$GITHUB_WORKSPACE/throne-src" -P "$GITHUB_WORKSPACE/throne-src/cmake/EngineBoundary.cmake"
+      - name: Checking out the web dashboard
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: SagerNet/sing-box-dashboard
+          ref: gh-pages
+          path: throne-src/res/dashboard
+          persist-credentials: false
+      - name: Checking the dashboard
+        shell: bash
+        run: test -f throne-src/res/dashboard/index.html
+      - name: Install MSVC compiler
+        shell: pwsh
+        env:
+          MSVC_ARCH: x64
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -prerelease -property installationPath
+          if (-not $vs) { throw 'Visual Studio not found' }
+          $bat = Join-Path $env:RUNNER_TEMP 'vcvars.cmd'
+          Set-Content -LiteralPath $bat -Encoding ascii -Value "@call `"$vs\VC\Auxiliary\Build\vcvarsall.bat`" $env:MSVC_ARCH >nul && set"
+          $vars = & $bat
+          if (-not ($vars -ceq "VSCMD_ARG_TGT_ARCH=$env:MSVC_ARCH")) { throw "vcvarsall.bat $env:MSVC_ARCH did not set up the $env:MSVC_ARCH tools" }
+          $changed = foreach ($line in $vars) {
+            $name, $value = $line -split '=', 2
+            if ($null -ne $value -and $value -cne [Environment]::GetEnvironmentVariable($name)) { "$name=$value" }
+          }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value $changed
+      - name: Windows - Cache Qt and OpenSSL
+        id: cache-winqt
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            qt.7z
+            openssl.7z
+          key: WinQt-6.12.1-x64-${{ env.QT_BUILD_REV }}
+      - name: Windows - Download Qt and OpenSSL
+        shell: bash
+        if: steps.cache-winqt.outputs.cache-hit != 'true'
+        run: |
+          curl -L -o qt.7z https://github.com/throneproj/buildqt/releases/download/Qt_6.12.1/Qt_6.12.1_x64.7z
+          curl -L -o openssl.7z https://github.com/throneproj/env_windows_legacy/releases/download/latest/openssl_x64.7z
+      - name: Windows - Generate MakeFile and Build
+        shell: bash
+        run: |
+          7z x qt.7z
+          7z x openssl.7z
+          export CMAKE_PREFIX_PATH=$GITHUB_WORKSPACE/Qt/lib/cmake
+          export OPENSSL_ROOT_DIR=$GITHUB_WORKSPACE/openssl
+          mkdir throne-src/build
+          cd throne-src/build
+          curl -fLso srslist.h "https://raw.githubusercontent.com/throneproj/routeprofiles/rule-set/srslist.h"
+          cmake -GNinja -DCMAKE_BUILD_TYPE=RelWithDebInfo ..
+          ninja
+      - name: Download Artifacts
+        uses: actions/download-artifact@v8.0.2
+        with:
+          name: ThroneCustom-${{ github.sha }}-Common-windows-amd64
+          path: download-artifact
+      - name: Assembling the deployment
+        shell: bash
+        run: |
+          set -e
+          mkdir -p deployment/windows-amd64
+          cp throne-src/build/Throne.exe deployment/windows-amd64/
+          cp throne-src/build/Throne.pdb deployment/windows-amd64/ || true
+          tar xzf download-artifact/artifacts.tgz
+      - name: Checking the build
+        shell: bash
+        run: |
+          test -f deployment/windows-amd64/Throne.exe
+          test -f deployment/windows-amd64/ThroneCore.exe
+          test -f deployment/windows-amd64/libcronet.dll
+      - name: Zipping the portable build
+        shell: pwsh
+        run: |
+          Rename-Item -LiteralPath deployment/windows-amd64 -NewName Throne
+          Compress-Archive -LiteralPath deployment/Throne -DestinationPath "deployment/Throne-$env:TAG-windows-amd64-portable.zip"
+      - name: Uploading Artifact
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ThroneCustom-${{ github.sha }}-windows-amd64
+          path: deployment/Throne-${{ github.event.inputs.tag }}-windows-amd64-portable.zip
+          if-no-files-found: error
+          compression-level: 0
