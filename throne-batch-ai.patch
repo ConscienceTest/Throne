@@ -581,7 +581,7 @@ index 85779ec..c3aede5 100644
      const auto& entries = d->model->entries;
      std::sort(rows.begin(), rows.end());
 diff --git a/src/ui/setting/route/RouteRulesPage.cpp b/src/ui/setting/route/RouteRulesPage.cpp
-index 1476fb9..335482b 100644
+index 1476fb9..687da89 100644
 --- a/src/ui/setting/route/RouteRulesPage.cpp
 +++ b/src/ui/setting/route/RouteRulesPage.cpp
 @@ -6,9 +6,11 @@
@@ -629,7 +629,7 @@ index 1476fb9..335482b 100644
      connect(duplicateButton, &QPushButton::clicked, this, [this] { duplicateRow(list->selectedRow()); });
      connect(deleteButton, &QPushButton::clicked, this, [this] { deleteRow(list->selectedRow()); });
      connect(filterEdit, &QLineEdit::textChanged, list, &RouteRuleList::setFilter);
-@@ -412,6 +419,59 @@ void RouteRulesPage::addRule() {
+@@ -412,6 +419,58 @@ void RouteRulesPage::addRule() {
      emit changed();
  }
  
@@ -670,7 +670,6 @@ index 1476fb9..335482b 100644
 +
 +    auto rule = std::make_shared<Configs::RouteRule>();
 +    rule->name = ruleName;
-+    rule->type = Configs::RouteRule::custom;
 +    rule->rule_set = {QStringLiteral("geosite-openai"), QStringLiteral("geosite-google-gemini"),
 +                      QStringLiteral("geosite-anthropic"), QStringLiteral("geoip-openai")};
 +    rule->outboundID = nodeId;
