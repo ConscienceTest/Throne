@@ -581,7 +581,7 @@ index 85779ec..c3aede5 100644
      const auto& entries = d->model->entries;
      std::sort(rows.begin(), rows.end());
 diff --git a/src/ui/setting/route/RouteRulesPage.cpp b/src/ui/setting/route/RouteRulesPage.cpp
-index 1476fb9..5e180e8 100644
+index 1476fb9..7fdde31 100644
 --- a/src/ui/setting/route/RouteRulesPage.cpp
 +++ b/src/ui/setting/route/RouteRulesPage.cpp
 @@ -6,9 +6,11 @@
@@ -596,7 +596,15 @@ index 1476fb9..5e180e8 100644
  #include <QLabel>
  #include <QLineEdit>
  #include <QMenu>
-@@ -129,6 +131,8 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
+@@ -24,6 +26,7 @@
+ #include <QTimer>
+ #include <QVBoxLayout>
+ 
++#include <algorithm>
+ #include <utility>
+ 
+ namespace {
+@@ -129,6 +132,8 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
      auto* toolbar = new QHBoxLayout;
      toolbar->setSpacing(6);
      newButton = rulesPageButton(tr("New rule"), left);
@@ -605,7 +613,7 @@ index 1476fb9..5e180e8 100644
      duplicateButton = new RulesPageIconButton(QStringLiteral("copy"), tr("Duplicate"), left);
      deleteButton = new RulesPageIconButton(QStringLiteral("trash"), tr("Delete"), left);
      filterEdit = new QLineEdit(left);
-@@ -136,6 +140,7 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
+@@ -136,6 +141,7 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
      filterEdit->setToolTip(tr("Filter by name, domain or app"));
      filterEdit->setClearButtonEnabled(true);
      toolbar->addWidget(newButton);
@@ -613,7 +621,7 @@ index 1476fb9..5e180e8 100644
      toolbar->addWidget(duplicateButton);
      toolbar->addWidget(deleteButton);
      toolbar->addWidget(filterEdit, 1);
-@@ -182,6 +187,7 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
+@@ -182,6 +188,7 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
      splitter->setSizes({700, 1300});
  
      connect(newButton, &QPushButton::clicked, this, &RouteRulesPage::addRule);
@@ -621,7 +629,7 @@ index 1476fb9..5e180e8 100644
      connect(duplicateButton, &QPushButton::clicked, this, [this] { duplicateRow(list->selectedRow()); });
      connect(deleteButton, &QPushButton::clicked, this, [this] { deleteRow(list->selectedRow()); });
      connect(filterEdit, &QLineEdit::textChanged, list, &RouteRuleList::setFilter);
-@@ -412,6 +418,57 @@ void RouteRulesPage::addRule() {
+@@ -412,6 +419,57 @@ void RouteRulesPage::addRule() {
      emit changed();
  }
  
