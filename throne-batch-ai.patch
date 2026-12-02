@@ -1,1 +1,690 @@
-dd a server profile first, then pick it here as the AI egress."));+        return;+    }+    QStringList labels;+    QList<int> ids;+    for (const auto& [id, name] : all) {+        auto prof = Configs::dataManager->profilesRepo->GetProfile(id);+        QString label = name;+        if (prof && !prof->test_country.isEmpty()) {+            QString flag = CountryCodeToFlag(prof->test_country);+            if (!flag.isEmpty()) label = flag + " " + label;+        }+        labels << label;+        ids << id;+    }+    bool ok = false;+    const QString pickedText = QInputDialog::getItem(this, tr("AI 分流"), tr("Send ChatGPT / Gemini / Claude through:"), labels, 0, false, &ok);+    if (!ok) return; const int picked = labels.indexOf(pickedText); if (picked < 0) return;+    const int nodeId = ids.at(picked);++    // US nodes first: a stable US IP keeps AI accounts safe.+    auto node = Configs::dataManager->profilesRepo->GetProfile(nodeId);+    QString nodeName = node ? node->name : tr("Profile %1").arg(nodeId);+    QString ruleName = tr("AI 分流");+    int n = 2;+    while (std::any_of(profile->Rules.cbegin(), profile->Rules.cend(), [&](const auto& r) { return r->name == ruleName + QStringLiteral(" (%1)").arg(n); })) ++n;+    if (std::any_of(profile->Rules.cbegin(), profile->Rules.cend(), [&](const auto& r) { return r->name == ruleName; }))+        ruleName += QStringLiteral(" (%1)").arg(n);++    auto rule = std::make_shared<Configs::RouteRule>();+    rule->name = ruleName;+    rule->rule_set = {QStringLiteral("geosite-openai"), QStringLiteral("geosite-google-gemini"),+                      QStringLiteral("geosite-anthropic"), QStringLiteral("geoip-openai")};+    rule->outboundID = nodeId;+    rule->action = QStringLiteral("route");++    const auto& rows = list->rows();+    const int row = list->selectedRow();+    int at = static_cast<int>(profile->Rules.size());+    if (row >= 0 && row < rows.size()) at = qBound(0, rows.at(row).first + rows.at(row).count, at);+    profile->Rules.insert(at, rule);+    if (!filterEdit->text().isEmpty()) filterEdit->clear();
+diff --git a/include/configs/outbounds/masque.h b/include/configs/outbounds/masque.h
+index 6c9f025..fd0dd26 100644
+--- a/include/configs/outbounds/masque.h
++++ b/include/configs/outbounds/masque.h
+@@ -60,6 +60,7 @@ namespace Configs
+         // Bare addresses get /32 or /128; the core needs a prefix.
+         static QStringList HostPrefixed(const QStringList &addresses);
+ 
++        bool ParseFromLink(const QString& link) override;
+         bool ParseFromJson(const QJsonObject& object) override;
+         bool ParseFromClash(const clash::Proxies& object) override;
+         QString ExportToLink() override;
+diff --git a/include/scanner/WarpPresets.h b/include/scanner/WarpPresets.h
+index aad37a3..74b532d 100644
+--- a/include/scanner/WarpPresets.h
++++ b/include/scanner/WarpPresets.h
+@@ -8,6 +8,7 @@ namespace Scanner::WarpPresets {
+     inline const QStringList kWireGuardRanges = {
+         QStringLiteral("162.159.192.0/24"),
+         QStringLiteral("162.159.193.0/24"),
++        QStringLiteral("162.159.194.0/24"),
+         QStringLiteral("162.159.195.0/24"),
+         QStringLiteral("188.114.96.0/22"),
+         QStringLiteral("2606:4700:d0::/64"),
+diff --git a/include/ui/setting/route/RouteQuickLists.h b/include/ui/setting/route/RouteQuickLists.h
+index fd369a5..39bab45 100644
+--- a/include/ui/setting/route/RouteQuickLists.h
++++ b/include/ui/setting/route/RouteQuickLists.h
+@@ -83,6 +83,9 @@ private:
+     void removeEntries(QList<int> rows);
+     void editEntry(int row);
+     void showEntryMenu(const QPoint& globalPos);
++
++    // Adds the rule sets of the AI services (ChatGPT, Gemini, Claude) to the current list.
++    void addAiServices();
+     void openText();
+     void closeText();
+     // Leaves the text open, its failing lines marked, when any line is not an entry.
+diff --git a/include/ui/setting/route/RouteRulesPage.h b/include/ui/setting/route/RouteRulesPage.h
+index 1a4a7ff..835a04e 100644
+--- a/include/ui/setting/route/RouteRulesPage.h
++++ b/include/ui/setting/route/RouteRulesPage.h
+@@ -63,6 +63,7 @@ private:
+     void runQuickListRebuild();
+ 
+     void addRule();
++    void addAiRule();
+     void duplicateRow(int row);
+     void deleteRow(int row);
+     void deleteRule(int row);
+@@ -80,6 +81,7 @@ private:
+     std::shared_ptr<Configs::RouteRule> selected;
+ 
+     QPushButton* newButton = nullptr;
++    QPushButton* aiButton = nullptr;
+     QPushButton* duplicateButton = nullptr;
+     QPushButton* deleteButton = nullptr;
+     QLineEdit* filterEdit = nullptr;
+diff --git a/res/translations/fa_IR.ts b/res/translations/fa_IR.ts
+index 245e816..892b48e 100644
+--- a/res/translations/fa_IR.ts
++++ b/res/translations/fa_IR.ts
+@@ -3884,6 +3884,14 @@ Close without saving?</source>
+ </context>
+ <context>
+     <name>MainWindow</name>
++    <message>
++        <source>Test All (Latency + IP + Speed)</source>
++        <translation>تست همه (تأخیر + IP + سرعت)</translation>
++    </message>
++    <message>
++        <source>Run latency, exit IP and speed tests on the selected profiles in sequence.</source>
++        <translation>تست‌های تأخیر، IP خروجی و سرعت را به‌ترتیب روی پروفایل‌های انتخاب‌شده اجرا کنید.</translation>
++    </message>
+     <message>
+         <source>Changing the order will prevent you from restoring the order before sorting. Are you sure you want to change the order?</source>
+         <translation>پس از تغییر ترتیب، دیگر نمی‌توانید ترتیب پیش از مرتب‌سازی را بازیابی کنید. آیا مطمئن هستید که می‌خواهید ترتیب را تغییر دهید؟</translation>
+@@ -8089,6 +8097,14 @@ Remove that endpoint from this routing profile as well?</source>
+         <source>Edit as text</source>
+         <translation>ویرایش به‌صورت متن</translation>
+     </message>
++    <message>
++        <source>AI</source>
++        <translation>هوش مصنوعی</translation>
++    </message>
++    <message>
++        <source>Add the rule sets of ChatGPT (OpenAI), Gemini and Claude to this list.</source>
++        <translation>افزودن مجموعه‌قواعد ChatGPT (OpenAI) و Gemini و Claude به این فهرست.</translation>
++    </message>
+     <message>
+         <source>Done</source>
+         <translation>انجام شد</translation>
+@@ -8376,6 +8392,22 @@ Remove that endpoint from this routing profile as well?</source>
+         <source>New rule</source>
+         <translation>قانون جدید</translation>
+     </message>
++    <message>
++        <source>AI 分流</source>
++        <translation>مسیریابی هوش مصنوعی</translation>
++    </message>
++    <message>
++        <source>Route ChatGPT / Gemini / Claude through a specific node (e.g. a US server) to avoid account bans.</source>
++        <translation>برای جلوگیری از مسدود شدن حساب، ChatGPT / Gemini / Claude را از یک گره خاص (مثلاً سرور آمریکایی) عبور دهید.</translation>
++    </message>
++    <message>
++        <source>Add a server profile first, then pick it here as the AI egress.</source>
++        <translation>ابتداً یک پروفایل سرور اضافه کنید، سپس آن را به‌عنوان خروجی هوش مصنوعی اینجا انتخاب کنید.</translation>
++    </message>
++    <message>
++        <source>Send ChatGPT / Gemini / Claude through:</source>
++        <translation>ChatGPT / Gemini / Claude از چه گرهی عبور کند:</translation>
++    </message>
+     <message>
+         <source>Duplicate</source>
+         <translation>تکثیر</translation>
+diff --git a/res/translations/ru_RU.ts b/res/translations/ru_RU.ts
+index 27b6cf1..8b0f06a 100644
+--- a/res/translations/ru_RU.ts
++++ b/res/translations/ru_RU.ts
+@@ -8276,6 +8276,14 @@ Close without saving?</source>
+ </context>
+ <context>
+     <name>MainWindow</name>
++    <message>
++        <source>Test All (Latency + IP + Speed)</source>
++        <translation>Полное тестирование (задержка + IP + скорость)</translation>
++    </message>
++    <message>
++        <source>Run latency, exit IP and speed tests on the selected profiles in sequence.</source>
++        <translation>Последовательно запустить тесты задержки, выходного IP и скорости для выбранных профилей.</translation>
++    </message>
+     <message>
+         <source>Changing the order will prevent you from restoring the order before sorting. Are you sure you want to change the order?</source>
+         <translation>После изменения порядка восстановить порядок до сортировки будет невозможно. Вы уверены, что хотите изменить порядок?</translation>
+@@ -17076,6 +17084,14 @@ Remove that endpoint from this routing profile as well?</source>
+         <source>Edit as text</source>
+         <translation>Редактировать как текст</translation>
+     </message>
++    <message>
++        <source>AI</source>
++        <translation>ИИ</translation>
++    </message>
++    <message>
++        <source>Add the rule sets of ChatGPT (OpenAI), Gemini and Claude to this list.</source>
++        <translation>Добавить в этот список наборы правил ChatGPT (OpenAI), Gemini и Claude.</translation>
++    </message>
+     <message>
+         <source>Done</source>
+         <translation>Готово</translation>
+@@ -17367,6 +17383,22 @@ Remove that endpoint from this routing profile as well?</source>
+         <source>New rule</source>
+         <translation>Новое правило</translation>
+     </message>
++    <message>
++        <source>AI 分流</source>
++        <translation>ИИ-роутинг</translation>
++    </message>
++    <message>
++        <source>Route ChatGPT / Gemini / Claude through a specific node (e.g. a US server) to avoid account bans.</source>
++        <translation>Пропускать ChatGPT / Gemini / Claude через определённый узел (например, US-сервер), чтобы избежать блокировки аккаунта.</translation>
++    </message>
++    <message>
++        <source>Add a server profile first, then pick it here as the AI egress.</source>
++        <translation>Сначала добавьте профиль сервера, затем выберите его здесь как шлюз для ИИ.</translation>
++    </message>
++    <message>
++        <source>Send ChatGPT / Gemini / Claude through:</source>
++        <translation>Пропускать ChatGPT / Gemini / Claude через:</translation>
++    </message>
+     <message>
+         <source>Duplicate</source>
+         <translation>Дублировать</translation>
+diff --git a/res/translations/zh_CN.ts b/res/translations/zh_CN.ts
+index 5c0d137..3868468 100644
+--- a/res/translations/zh_CN.ts
++++ b/res/translations/zh_CN.ts
+@@ -8194,6 +8194,14 @@ Close without saving?</source>
+ </context>
+ <context>
+     <name>MainWindow</name>
++    <message>
++        <source>Test All (Latency + IP + Speed)</source>
++        <translation>一键全测（延迟 + IP + 速度）</translation>
++    </message>
++    <message>
++        <source>Run latency, exit IP and speed tests on the selected profiles in sequence.</source>
++        <translation>依次对选中节点运行延迟、出口 IP 和速度测试。</translation>
++    </message>
+     <message>
+         <source>Changing the order will prevent you from restoring the order before sorting. Are you sure you want to change the order?</source>
+         <translation>更改顺序后，将无法恢复排序前的顺序。确定想要更改顺序吗？</translation>
+@@ -16818,6 +16826,14 @@ Remove that endpoint from this routing profile as well?</source>
+         <source>Edit as text</source>
+         <translation>以文本编辑</translation>
+     </message>
++    <message>
++        <source>AI</source>
++        <translation>AI 解锁</translation>
++    </message>
++    <message>
++        <source>Add the rule sets of ChatGPT (OpenAI), Gemini and Claude to this list.</source>
++        <translation>把 ChatGPT (OpenAI)、Gemini 和 Claude 的规则集加入此列表。</translation>
++    </message>
+     <message>
+         <source>Done</source>
+         <translation>完成</translation>
+@@ -17105,6 +17121,22 @@ Remove that endpoint from this routing profile as well?</source>
+         <source>New rule</source>
+         <translation>新建规则</translation>
+     </message>
++    <message>
++        <source>AI 分流</source>
++        <translation>AI 分流</translation>
++    </message>
++    <message>
++        <source>Route ChatGPT / Gemini / Claude through a specific node (e.g. a US server) to avoid account bans.</source>
++        <translation>让 ChatGPT / Gemini / Claude 走指定节点（如美国服务器），避免账号被封。</translation>
++    </message>
++    <message>
++        <source>Add a server profile first, then pick it here as the AI egress.</source>
++        <translation>请先添加服务器配置档，再在此选择作为 AI 出口。</translation>
++    </message>
++    <message>
++        <source>Send ChatGPT / Gemini / Claude through:</source>
++        <translation>ChatGPT / Gemini / Claude 走哪个节点：</translation>
++    </message>
+     <message>
+         <source>Duplicate</source>
+         <translation>复制</translation>
+diff --git a/src/configs/common/Protocols.cpp b/src/configs/common/Protocols.cpp
+index b5cd9aa..497afb0 100644
+--- a/src/configs/common/Protocols.cpp
++++ b/src/configs/common/Protocols.cpp
+@@ -92,7 +92,7 @@ namespace Configs::Protocols {
+              .importSchemes = {"awg://", "wg://", "wireguard://"}, .importSingBox = {"wireguard"}, .importClash = {"wireguard"},
+              .filterRank = 9, .filterLabel = QT_TRANSLATE_NOOP("DialogEditGroupAdvanced", "WireGuard / AmneziaWG")},
+             {.id = "masque", .create = protocolsCreate<masque>,
+-             .importSingBox = {"masque"}, .importClash = {"masque"},
++             .importSchemes = {"masque://" }, .importSingBox = {"masque"}, .importClash = {"masque"},
+              .filterRank = 17, .filterLabel = QT_TRANSLATE_NOOP("DialogEditGroupAdvanced", "MASQUE")},
+             {.id = "openvpn", .create = protocolsCreate<openvpn>, .flags = VpnEndpoint,
+              .filterRank = 20, .filterLabel = QT_TRANSLATE_NOOP("DialogEditGroupAdvanced", "OpenVPN")},
+diff --git a/src/configs/outbounds/masque.cpp b/src/configs/outbounds/masque.cpp
+index 28398b8..d41aebf 100644
+--- a/src/configs/outbounds/masque.cpp
++++ b/src/configs/outbounds/masque.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include <QCoreApplication>
+ #include <QJsonArray>
++#include <QUrl>
++#include <QUrlQuery>
+ #include <include/global/Utils.hpp>
+ 
+ #include "include/configs/ParseDiagnostics.h"
+@@ -21,6 +23,12 @@ namespace Configs {
+         {
+             if (!message.isEmpty()) issues << Validation::Issue{Validation::Severity::Error, field, message, value};
+         }
++
++        // QUrlQuery defaults to PrettyDecoded, which keeps %2F/%2B/%2C encoded and corrupts base64 keys and CIDRs.
++        QString masqueQueryValue(const QUrlQuery& query, const QString& key)
++        {
++            return query.queryItemValue(key, QUrl::FullyDecoded);
++        }
+     }
+ 
+     namespace Checks {
+@@ -45,6 +53,58 @@ namespace Configs {
+         return result;
+     }
+ 
++    // masque://host:port?private_key=...&peer_public_key=...&address=10.0.0.2/32&http_version=3&sni=...#name
++    bool masque::ParseFromLink(const QString& link)
++    {
++        auto url = QUrl(link);
++        if (!url.isValid()) return false;
++        auto query = QUrlQuery(url.query());
++
++        outbound::ParseFromLink(link);
++
++        if (query.hasQueryItem("private_key")) private_key = masqueQueryValue(query, "private_key");
++        else if (!url.userName().isEmpty()) private_key = url.userName(QUrl::FullyDecoded);
++
++        if (query.hasQueryItem("peer_public_key")) peer_public_key = masqueQueryValue(query, "peer_public_key");
++        else if (query.hasQueryItem("public_key")) peer_public_key = masqueQueryValue(query, "public_key");
++
++        // The same address keys the WireGuard link accepts, so one subscription can carry both.
++        if (query.hasQueryItem("local_address")) {
++            address = HostPrefixed(masqueQueryValue(query, "local_address").replace(" ", "").replace('-', ',').split(",", Qt::SkipEmptyParts));
++        } else if (query.hasQueryItem("address")) {
++            address = HostPrefixed(masqueQueryValue(query, "address").replace(" ", "").split(",", Qt::SkipEmptyParts));
++        } else if (query.hasQueryItem("ip")) {
++            address = HostPrefixed(masqueQueryValue(query, "ip").replace(" ", "").split(",", Qt::SkipEmptyParts));
++        }
++        if (ParseDiag::Active()) {
++            QStringList kept;
++            for (const auto& item : std::as_const(address)) {
++                if (AcceptOptional("address", Validation::Cidr(item), item)) kept << item;
++            }
++            address = kept;
++        }
++
++        if (query.hasQueryItem("mtu")) {
++            const auto value = masqueQueryValue(query, "mtu").trimmed();
++            if (masqueKeep("mtu", value, Validation::Rules::Int(0, 65535))) mtu = value.toInt();
++        }
++        if (query.hasQueryItem("http_version")) {
++            const auto value = masqueQueryValue(query, "http_version").trimmed();
++            if (masqueKeep("http_version", value, Validation::Rules::OneOf(masqueHttpVersions))) http_version = value.toInt();
++        }
++        if (query.hasQueryItem("disable_version_fallback")) disable_version_fallback = masqueQueryValue(query, "disable_version_fallback") == "true";
++
++        tls->ParseFromLink(link);
++        // As in ParseFromJson: an absent SNI means the server address, not the constructor's WARP default.
++        if (!query.hasQueryItem("sni") && !query.hasQueryItem("peer")) tls->server_name.clear();
++        tls->enabled = true;
++        quic->ParseFromLink(link);
++
++        if (server_port == 0) server_port = 443;
++
++        return !(private_key.isEmpty() || address.isEmpty());
++    }
++
+     bool masque::ParseFromJson(const QJsonObject& object)
+     {
+         if (object.isEmpty() || object["type"].toString() != "masque") return false;
+@@ -119,7 +179,25 @@ namespace Configs {
+ 
+     QString masque::ExportToLink()
+     {
+-        return {};
++        QUrl url;
++        url.setScheme("masque");
++        url.setHost(server);
++        if (!name.isEmpty()) url.setFragment(name);
++
++        QUrlQuery query;
++        if (!private_key.isEmpty()) query.addQueryItem("private_key", private_key);
++        if (!peer_public_key.isEmpty()) query.addQueryItem("peer_public_key", peer_public_key);
++        if (!address.isEmpty()) query.addQueryItem("address", address.join(','));
++        if (mtu > 0 && mtu != 1280) query.addQueryItem("mtu", QString::number(mtu));
++        if (http_version != 0) query.addQueryItem("http_version", QString::number(http_version));
++        if (disable_version_fallback) query.addQueryItem("disable_version_fallback", "true");
++        mergeUrlQuery(query, tls->ExportToLink());
++        mergeUrlQuery(query, quic->ExportToLink());
++        mergeUrlQuery(query, outbound::ExportToLink());
++        if (!query.isEmpty()) url.setQuery(query);
++        url.setPort(server_port > 0 ? server_port : 443);
++
++        return url.toString(QUrl::FullyEncoded);
+     }
+ 
+     QJsonObject masque::ExportToJson()
+diff --git a/src/configs/sub/SubscriptionParser.cpp b/src/configs/sub/SubscriptionParser.cpp
+index 2787387..16ede2e 100644
+--- a/src/configs/sub/SubscriptionParser.cpp
++++ b/src/configs/sub/SubscriptionParser.cpp
+@@ -26,6 +26,7 @@
+ #include <initializer_list>
+ #include <optional>
+ #include <string_view>
++#include <vector>
+ 
+ namespace Subscription {
+     namespace {
+@@ -196,6 +197,54 @@ namespace Subscription {
+             return text.find("[Interface]") != npos && text.find("[Peer]") != npos;
+         }
+ 
++        // A section header is case-insensitive in wg-quick, and spans the whole line.
++        bool wireguardIsInterfaceLine(std::string_view line) {
++            return line.size() == 11 && scan::startsWithNoCase(line, "[interface]");
++        }
++
++        int wireguardInterfaceCount(std::string_view text) {
++            int count = 0;
++            scan::forEachLine(text, [&](std::string_view raw) {
++                if (wireguardIsInterfaceLine(scan::trim(raw))) ++count;
++                return true;
++            });
++            return count;
++        }
++
++        // Splits several pasted WireGuard confs at their [Interface] sections; a comment block sitting
++        // directly on a section stays with it, so extractWireGuardNames can still read a node name from it.
++        template <typename F>
++        void forEachWireGuardConf(std::string_view text, F &&fn) {
++            struct Line {
++                std::size_t begin = 0;
++                bool interface = false;
++                bool comment = false;
++            };
++            std::vector<Line> lines;
++            lines.reserve(32);
++            scan::forEachLine(text, [&](std::string_view raw) {
++                const auto line = scan::trim(raw);
++                if (!line.empty()) {
++                    if (wireguardIsInterfaceLine(line)) lines.push_back({static_cast<std::size_t>(raw.data() - text.data()), true, false});
++                    else if (line.front() == '#' || line.front() == ';') lines.push_back({static_cast<std::size_t>(raw.data() - text.data()), false, true});
++                    else lines.push_back({static_cast<std::size_t>(raw.data() - text.data()), false, false});
++                }
++                return true;
++            });
++            std::size_t first = npos;
++            for (std::size_t i = 0; i < lines.size(); ++i) {
++                if (!lines[i].interface) continue;
++                std::size_t begin = lines[i].begin;
++                for (std::size_t j = i; j-- > 0;) {
++                    if (!lines[j].comment) break;
++                    begin = lines[j].begin;
++                }
++                if (first != npos) fn(text.substr(first, begin - first));
++                first = begin;
++            }
++            if (first != npos) fn(text.substr(first));
++        }
++
+         // Filters dividers and boilerplate headers ("# WireGuard configuration", "# Peer 1") so only a real node name can become a profile name.
+         bool looksLikeName(const QString &comment) {
+             static const QRegularExpression separatorRe(R"([\s_\-.:]+)", QRegularExpression::UseUnicodePropertiesOption);
+@@ -823,7 +872,12 @@ namespace Subscription {
+             }
+ 
+             if (hasWireGuardSections(text)) {
+-                wireguardFile(text, overrideName);
++                // Several pasted confs in one body: each [Interface] section is its own node.
++                if (needParse && wireguardInterfaceCount(text) > 1) {
++                    forEachWireGuardConf(text, [&](std::string_view conf) { wireguardFile(conf, overrideName); });
++                } else {
++                    wireguardFile(text, overrideName);
++                }
+                 return;
+             }
+ 
+diff --git a/src/scanner/WarpWorker.cpp b/src/scanner/WarpWorker.cpp
+index e98450a..893ab83 100644
+--- a/src/scanner/WarpWorker.cpp
++++ b/src/scanner/WarpWorker.cpp
+@@ -29,42 +29,45 @@
+ namespace Scanner {
+     namespace {
+         // WireGuard probes in flight; discovery mostly waits on silent ports, so it sends more at once.
+-        constexpr int kWarpWorkerConcurrency = 32;
+-        constexpr int kWarpWorkerDiscoveryConcurrency = 48;
+-        // More MASQUE TLS handshakes at once lose answers.
+-        constexpr int kWarpWorkerMasqueConcurrency = 16;
+-        // Small calls, so the stop rule sees results as they arrive.
+-        constexpr int kWarpWorkerChunk = 32;
++        constexpr int kWarpWorkerConcurrency = 48;
++        constexpr int kWarpWorkerDiscoveryConcurrency = 64;
++
++        constexpr int kWarpWorkerMasqueConcurrency = 24;
++
++        constexpr int kWarpWorkerChunk = 64;
+         constexpr int kWarpWorkerSpawnIntervalMs = 2;
+         constexpr int kWarpWorkerHandshakeTimeoutMs = 1000;
+         constexpr int kWarpWorkerDiscoveryAttempts = 1;
+-        constexpr int kWarpWorkerAttempts = 3;
++        // Six attempts smooth the loss figure (a 3-probe run shows 33% for one drop) and ride out a first lost packet.
++        constexpr int kWarpWorkerAttempts = 6;
+         constexpr int kWarpWorkerDiscoveryAddresses = 12;
+         constexpr int kWarpWorkerFallbackAddresses = 4;
+-        // The core dials MASQUE on 443 when the profile has no port.
++
+         constexpr int kWarpWorkerMasqueDefaultPort = 443;
+-        constexpr int kWarpWorkerPerPrefix = 16;
+-        // A batch lasts as long as its slowest tunnel, and a failing one takes the whole data check bound.
+-        constexpr int kWarpWorkerDataBatch = 4;
+-        constexpr int kWarpWorkerDataTimeoutMs = 3000;
++        // Each range contributes this many fresh addresses per round; 32 doubles coverage per round.
++        constexpr int kWarpWorkerPerPrefix = 32;
++
++        constexpr int kWarpWorkerDataBatch = 8;
++        constexpr int kWarpWorkerDataTimeoutMs = 5000;
+         // The slow pass: a handshake may take seconds, a lossy link needs a second try, and fewer TLS handshakes share it.
+         constexpr int kWarpWorkerSlowHandshakeTimeoutMs = 3000;
+         constexpr int kWarpWorkerSlowMasqueHandshakeTimeoutMs = 4000;
+-        constexpr int kWarpWorkerSlowAttempts = 2;
++        constexpr int kWarpWorkerSlowAttempts = 4;
+         constexpr int kWarpWorkerSlowMasqueConcurrency = 8;
+         constexpr int kWarpWorkerSlowDiscoveryAddresses = 6;
+         constexpr int kWarpWorkerSlowMasqueDiscoveryAddresses = 2;
+-        constexpr int kWarpWorkerSlowDataTimeoutMs = 8000;
+-        constexpr int kWarpWorkerSlowRecheck = 8;
+-        // A fast pass with nothing confirmed by either limit leaves the rest of the budget to the slow pass.
+-        constexpr qint64 kWarpWorkerFastPassMs = 40000;
+-        constexpr int kWarpWorkerFastDataFailures = 8;
++        constexpr int kWarpWorkerSlowDataTimeoutMs = 10000;
++        constexpr int kWarpWorkerSlowRecheck = 16;
++
++        constexpr qint64 kWarpWorkerFastPassMs = 60000;
++        constexpr int kWarpWorkerFastDataFailures = 16;
+         constexpr qint64 kWarpWorkerSlowMinMs = 20000;
+         constexpr qint64 kWarpWorkerSlowFallbackMinMs = 30000;
+-        constexpr int kWarpWorkerStopAfter = 5;
+-        constexpr qint64 kWarpWorkerQuietMs = 10000;
+-        // A search's total; its cursor counts the seconds spent.
+-        constexpr quint64 kWarpWorkerBudgetSeconds = 90;
++        // Throne's defaults stopped at five hits; a wider stop and a longer quiet window surface many more endpoints.
++        constexpr int kWarpWorkerStopAfter = 30;
++        constexpr qint64 kWarpWorkerQuietMs = 20000;
++
++        constexpr quint64 kWarpWorkerBudgetSeconds = 180;
+         constexpr qint64 kWarpWorkerBudgetMs = qint64(kWarpWorkerBudgetSeconds) * 1000;
+         constexpr int kWarpWorkerTickMs = 500;
+         constexpr int kWarpWorkerMaxPools = 256;
+diff --git a/src/ui/mainWindow/mainwindow_setup.cpp b/src/ui/mainWindow/mainwindow_setup.cpp
+index 70eb023..e4c1555 100644
+--- a/src/ui/mainWindow/mainwindow_setup.cpp
++++ b/src/ui/mainWindow/mainwindow_setup.cpp
+@@ -897,6 +897,23 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
+     connect(ui->actionResolve_Out_IP, &QAction::triggered, this, [=,this]() {
+         tests()->runIpTests(Configs::dataManager->groupsRepo->CurrentGroup()->DisplayedProfiles());
+     });
++    // 一键全测: latency + exit IP + speed, chained via onFinished callbacks.
++    auto* actionTestAll = new QAction(tr("Test All (Latency + IP + Speed)"), this);
++    actionTestAll->setToolTip(tr("Run latency, exit IP and speed tests on the selected profiles in sequence."));
++    ui->menu_test_selected->insertAction(ui->actionUrl_Test_Selected, actionTestAll);
++    ui->menu_test_selected->insertSeparator(ui->actionUrl_Test_Selected);
++    connect(actionTestAll, &QAction::triggered, this, [=,this]() {
++        auto ids = get_now_selected_list();
++        if (ids.isEmpty()) {
++            ids = Configs::dataManager->groupsRepo->CurrentGroup()->DisplayedProfiles();
++        }
++        if (ids.isEmpty()) return;
++        tests()->runUrlTests(ids, [this, ids]() {
++            tests()->runIpTests(ids, [this, ids]() {
++                tests()->runSpeedTests(ids);
++            });
++        });
++    });
+     const auto startServiceChecks = [this](const QList<int>& ids) {
+         if (ids.size() > Engine::TestRunner::kMaxServiceCheckProfiles) {
+             MessageBoxWarning(tr("Service check"), tr("A service check can test up to 100 profiles at a time. Select fewer profiles."));
+diff --git a/src/ui/setting/route/RouteQuickLists.cpp b/src/ui/setting/route/RouteQuickLists.cpp
+index 85779ec..c3aede5 100644
+--- a/src/ui/setting/route/RouteQuickLists.cpp
++++ b/src/ui/setting/route/RouteQuickLists.cpp
+@@ -929,6 +929,7 @@ struct QuickListEditor::Private {
+     QPushButton* addButton = nullptr;
+     QLabel* addError = nullptr;
+     QPushButton* textButton = nullptr;
++    QPushButton* aiButton = nullptr;
+     EntryText* text = nullptr;
+     bool textMode = false;
+     // The first line the last apply rejected.
+@@ -1004,6 +1005,11 @@ QuickListEditor::QuickListEditor(std::shared_ptr<Configs::RouteProfile> profile,
+         if (d->textMode) applyText(true);
+         else openText();
+     });
++    d->aiButton = new QPushButton(tr("AI"), this);
++    d->aiButton->setAutoDefault(false);
++    d->aiButton->setToolTip(tr("Add the rule sets of ChatGPT (OpenAI), Gemini and Claude to this list."));
++    addRow->addWidget(d->aiButton, 0, Qt::AlignRight);
++    connect(d->aiButton, &QPushButton::clicked, this, [this] { addAiServices(); });
+     layout->addLayout(addRow);
+ 
+     d->addError = makeLabel(this, Tone::Danger, true);
+@@ -1096,6 +1102,22 @@ void QuickListEditor::submit() {
+     emit changed();
+ }
+ 
++void QuickListEditor::addAiServices() {
++    // geosite-google-gemini covers Gemini; geoip-openai pins OpenAI's own ranges.
++    const char* const sets[] = {"geosite-openai", "geosite-google-gemini", "geosite-anthropic", "geoip-openai"};
++    bool added = false;
++    for (const char* const set : sets) {
++        QString error;
++        if (QuickLists::Add(*d->profile, d->row, QStringLiteral("ruleset:") + QString::fromLatin1(set), &error)) added = true;
++        // A new rule after the row joins it, and the next set must find it there.
++        d->refreshRow();
++    }
++    if (!added) return;
++    if (d->textMode) applyText(false);
++    reload(-1, d->view->verticalScrollBar()->value());
++    emit changed();
++}
++
+ void QuickListEditor::removeEntries(QList<int> rows) {
+     const auto& entries = d->model->entries;
+     std::sort(rows.begin(), rows.end());
+diff --git a/src/ui/setting/route/RouteRulesPage.cpp b/src/ui/setting/route/RouteRulesPage.cpp
+index 1476fb9..687da89 100644
+--- a/src/ui/setting/route/RouteRulesPage.cpp
++++ b/src/ui/setting/route/RouteRulesPage.cpp
+@@ -6,9 +6,11 @@
+ #include "include/ui/setting/route/RouteRuleEditor.h"
+ #include "include/ui/setting/route/RouteRuleList.h"
+ #include "include/ui/utils/ThemedIcon.hpp"
++#include "include/global/CountryHelper.hpp"
+ 
+ #include <QCoreApplication>
+ #include <QHBoxLayout>
++#include <QInputDialog>
+ #include <QLabel>
+ #include <QLineEdit>
+ #include <QMenu>
+@@ -24,6 +26,7 @@
+ #include <QTimer>
+ #include <QVBoxLayout>
+ 
++#include <algorithm>
+ #include <utility>
+ 
+ namespace {
+@@ -129,6 +132,8 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
+     auto* toolbar = new QHBoxLayout;
+     toolbar->setSpacing(6);
+     newButton = rulesPageButton(tr("New rule"), left);
++    aiButton = rulesPageButton(tr("AI 分流"), left);
++    aiButton->setToolTip(tr("Route ChatGPT / Gemini / Claude through a specific node (e.g. a US server) to avoid account bans."));
+     duplicateButton = new RulesPageIconButton(QStringLiteral("copy"), tr("Duplicate"), left);
+     deleteButton = new RulesPageIconButton(QStringLiteral("trash"), tr("Delete"), left);
+     filterEdit = new QLineEdit(left);
+@@ -136,6 +141,7 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
+     filterEdit->setToolTip(tr("Filter by name, domain or app"));
+     filterEdit->setClearButtonEnabled(true);
+     toolbar->addWidget(newButton);
++    toolbar->addWidget(aiButton);
+     toolbar->addWidget(duplicateButton);
+     toolbar->addWidget(deleteButton);
+     toolbar->addWidget(filterEdit, 1);
+@@ -182,6 +188,7 @@ RouteRulesPage::RouteRulesPage(std::shared_ptr<Configs::RouteProfile> routeProfi
+     splitter->setSizes({700, 1300});
+ 
+     connect(newButton, &QPushButton::clicked, this, &RouteRulesPage::addRule);
++    connect(aiButton, &QPushButton::clicked, this, &RouteRulesPage::addAiRule);
+     connect(duplicateButton, &QPushButton::clicked, this, [this] { duplicateRow(list->selectedRow()); });
+     connect(deleteButton, &QPushButton::clicked, this, [this] { deleteRow(list->selectedRow()); });
+     connect(filterEdit, &QLineEdit::textChanged, list, &RouteRuleList::setFilter);
+@@ -412,6 +419,58 @@ void RouteRulesPage::addRule() {
+     emit changed();
+ }
+ 
++void RouteRulesPage::addAiRule() {
++    // List every profile so the user can pick a US (or other stable) node for AI traffic.
++    const auto all = Configs::dataManager->profilesRepo->GetAllProfileIDNameMapped();
++    if (all.isEmpty()) {
++        QMessageBox::information(this, tr("AI 分流"), tr("Add a server profile first, then pick it here as the AI egress."));
++        return;
++    }
++    QStringList labels;
++    QList<int> ids;
++    for (const auto& [id, name] : all) {
++        auto prof = Configs::dataManager->profilesRepo->GetProfile(id);
++        QString label = name;
++        if (prof && !prof->test_country.isEmpty()) {
++            QString flag = CountryCodeToFlag(prof->test_country);
++            if (!flag.isEmpty()) label = flag + " " + label;
++        }
++        labels << label;
++        ids << id;
++    }
++    bool ok = false;
++    const QString pickedText = QInputDialog::getItem(this, tr("AI 分流"), tr("Send ChatGPT / Gemini / Claude through:"), labels, 0, false, &ok);
++    if (!ok) return;
++    const int picked = labels.indexOf(pickedText);
++    if (picked < 0) return;
++    const int nodeId = ids.at(picked);
++
++    // US nodes first: a stable US IP keeps AI accounts safe.
++    auto node = Configs::dataManager->profilesRepo->GetProfile(nodeId);
++    QString nodeName = node ? node->name : tr("Profile %1").arg(nodeId);
++    QString ruleName = tr("AI 分流");
++    int n = 2;
++    while (std::any_of(profile->Rules.cbegin(), profile->Rules.cend(), [&](const auto& r) { return r->name == ruleName + QStringLiteral(" (%1)").arg(n); })) ++n;
++    if (std::any_of(profile->Rules.cbegin(), profile->Rules.cend(), [&](const auto& r) { return r->name == ruleName; }))
++        ruleName += QStringLiteral(" (%1)").arg(n);
++
++    auto rule = std::make_shared<Configs::RouteRule>();
++    rule->name = ruleName;
++    rule->rule_set = {QStringLiteral("geosite-openai"), QStringLiteral("geosite-google-gemini"),
++                      QStringLiteral("geosite-anthropic"), QStringLiteral("geoip-openai")};
++    rule->outboundID = nodeId;
++    rule->action = QStringLiteral("route");
++
++    const auto& rows = list->rows();
++    const int row = list->selectedRow();
++    int at = static_cast<int>(profile->Rules.size());
++    if (row >= 0 && row < rows.size()) at = qBound(0, rows.at(row).first + rows.at(row).count, at);
++    profile->Rules.insert(at, rule);
++    if (!filterEdit->text().isEmpty()) filterEdit->clear();
++    rebuild(rule, false);
++    emit changed();
++}
++
+ void RouteRulesPage::duplicateRow(int row) {
+     const auto& rows = list->rows();
+     if (row < 0 || row >= rows.size() || rows.at(row).kind != RouteEditor::RowKind::Rule) return;
