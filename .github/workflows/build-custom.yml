@@ -1,9 +1,5 @@
 name: Throne custom build (batch import + AI routing)
 
-# Builds Throne e554f468 with throne-batch-ai.patch applied:
-#   1. Paste several WireGuard confs / masque:// links at once to import every node
-#   2. MASQUE profiles export/import as masque:// share links
-#   3. An "AI" button in the route editor's quick lists adds the ChatGPT/Gemini/Claude rule sets
 on:
   workflow_dispatch:
     inputs:
@@ -13,7 +9,6 @@ on:
         default: "1.4.6-batchai"
 
 env:
-  # The commit the patch was generated against (throneproj/Throne, 2026-12-02).
   THRONE_REF: "e554f4684bc112ea811cc4814a90890614b6333f"
   GO_VERSION: "1.27.4"
   PROTOC_VERSION: "36.2"
@@ -79,10 +74,6 @@ jobs:
       DEST_SUFFIX: windows-amd64
       ARCH: x64
     steps:
-      - name: Checking out the fork (for throne-batch-ai.patch)
-        uses: actions/checkout@v7.0.1
-        with:
-          path: fork
       - name: Checking out the sources
         uses: actions/checkout@v7.0.1
         with:
@@ -90,9 +81,16 @@ jobs:
           ref: ${{ env.THRONE_REF }}
           path: throne-src
           persist-credentials: false
-      - name: Applying the custom patch
+      - name: Apply fixes (sed)
         shell: bash
-        run: git -C throne-src apply --check -v "$GITHUB_WORKSPACE/fork/throne-batch-ai.patch" && git -C throne-src apply "$GITHUB_WORKSPACE/fork/throne-batch-ai.patch"
+        run: |
+          set -e
+          SRC=throne-src/src/ui/setting/route/RouteRulesPage.cpp
+          sed -i 's/#include <utility>/#include <algorithm>\n#include <utility>/' "$SRC"
+          sed -i 's/const int picked = QInputDialog::getItem/const QString pickedText = QInputDialog::getItem/' "$SRC"
+          sed -i 's/if (!ok || picked < 0 || picked >= ids.size()) return;/if (!ok) return;\n    const int picked = labels.indexOf(pickedText);\n    if (picked < 0) return;/' "$SRC"
+          sed -i '/rule->type = Configs::RouteRule::custom;/d' "$SRC"
+          echo "Fixes applied"
       - name: Checking the engine/UI boundary
         shell: bash
         run: cmake -DROOT="$GITHUB_WORKSPACE/throne-src" -P "$GITHUB_WORKSPACE/throne-src/cmake/EngineBoundary.cmake"
